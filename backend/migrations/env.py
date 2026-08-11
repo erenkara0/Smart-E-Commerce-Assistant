@@ -8,7 +8,7 @@ from app.db.session import (
     build_sqlite_database_url,
     engine,
 )
-from app.models import ProductModel  # noqa: F401
+from app.models import ChatMessageModel, ProductModel   # noqa: F401
 
 
 config = context.config

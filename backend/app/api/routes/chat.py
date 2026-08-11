@@ -28,10 +28,7 @@ from app.services.rag_prompt_builder import build_rag_prompt
 from app.services.retrieval_context_builder import (
     build_retrieval_context,
 )
-from app.services.session_memory_service import (
-    session_memory_service,
-)
-
+from app.services.session_memory_service import SessionMemoryService
 
 router = APIRouter(
     prefix="/chat",
@@ -52,11 +49,11 @@ def create_chat_response(
 ) -> ChatResponse:
     session_id = request.session_id or str(uuid4())
 
-    previous_messages = (
-        session_memory_service.get_recent_messages(
-            session_id=session_id,
-            limit=settings.session_memory_limit,
-        )
+    session_memory_service = SessionMemoryService(session)
+
+    previous_messages = session_memory_service.get_recent_messages(
+        session_id=session_id,
+        limit=settings.session_memory_limit,
     )
 
     conversation_history = build_conversation_history(
