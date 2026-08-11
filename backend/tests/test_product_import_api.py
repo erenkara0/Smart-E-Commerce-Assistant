@@ -19,6 +19,9 @@ from app.models import ProductModel
 from app.services.product_excel_parser import (
     EXPECTED_COLUMNS,
 )
+from uuid import uuid4
+
+from app.api.routes import chat as chat_route
 
 
 EXCEL_CONTENT_TYPE = (
@@ -400,3 +403,219 @@ def test_sku_conflict_does_not_create_partial_records(
     assert persistence_error["sku"] == "API-SKU-001"
 
     assert get_product_count(import_api_database) == 1
+
+def test_imported_products_can_be_listed_from_database(
+    client: TestClient,
+    import_api_database: Engine,
+) -> None:
+    workbook_content = create_product_workbook(
+        [
+            build_product_row(
+                product_id="prd-api-003",
+                sku="API-SKU-003",
+                name="Third Active Product",
+            ),
+            build_product_row(
+                product_id="prd-api-001",
+                sku="API-SKU-001",
+                name="First Active Product",
+            ),
+            build_product_row(
+                product_id="prd-api-002",
+                sku="API-SKU-002",
+                name="Inactive Product",
+                is_active="FALSE",
+            ),
+        ]
+    )
+
+    import_response = client.post(
+        "/products/import/excel",
+        files={
+            "file": (
+                "listing-products.xlsx",
+                workbook_content,
+                EXCEL_CONTENT_TYPE,
+            )
+        },
+    )
+
+    assert import_response.status_code == 200
+    assert import_response.json()["data"]["created"] == 3
+
+    listing_response = client.get("/products")
+
+    assert listing_response.status_code == 200
+
+    response_body = listing_response.json()
+    products = response_body["data"]["products"]
+
+    assert response_body["success"] is True
+    assert response_body["message"] == (
+        "Products listed successfully"
+    )
+    assert response_body["data"]["total"] == 2
+
+    assert [
+        product["id"]
+        for product in products
+    ] == [
+        "prd-api-001",
+        "prd-api-003",
+    ]
+
+    assert [
+        product["name"]
+        for product in products
+    ] == [
+        "First Active Product",
+        "Third Active Product",
+    ]
+def test_imported_active_products_can_be_searched(
+    client: TestClient,
+    import_api_database: Engine,
+) -> None:
+    workbook_content = create_product_workbook(
+        [
+            build_product_row(
+                product_id="prd-search-001",
+                sku="SEARCH-SKU-001",
+                name="Nebula Gaming Laptop",
+            ),
+            build_product_row(
+                product_id="prd-search-002",
+                sku="SEARCH-SKU-002",
+                name="Nebula Inactive Laptop",
+                is_active="FALSE",
+            ),
+            build_product_row(
+                product_id="prd-search-003",
+                sku="SEARCH-SKU-003",
+                name="Office Notebook",
+            ),
+        ]
+    )
+
+    import_response = client.post(
+        "/products/import/excel",
+        files={
+            "file": (
+                "search-products.xlsx",
+                workbook_content,
+                EXCEL_CONTENT_TYPE,
+            )
+        },
+    )
+
+    assert import_response.status_code == 200
+    assert import_response.json()["data"]["created"] == 3
+
+    search_response = client.get(
+        "/products/search",
+        params={
+            "query": "Nebula",
+            "limit": 5,
+        },
+    )
+
+    assert search_response.status_code == 200
+
+    response_body = search_response.json()
+    results = response_body["data"]["results"]
+
+    assert response_body["success"] is True
+    assert response_body["message"] == (
+        "Product search completed successfully"
+    )
+    assert response_body["data"]["query"] == "Nebula"
+    assert response_body["data"]["total"] == 1
+    assert len(results) == 1
+    assert "Nebula Gaming Laptop" in results[0]["document"]
+    assert "Nebula Inactive Laptop" not in results[0]["document"]
+    assert results[0]["score"] > 0
+
+def test_imported_product_is_used_by_chat_rag_without_search_request(
+    client: TestClient,
+    import_api_database: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workbook_content = create_product_workbook(
+        [
+            build_product_row(
+                product_id="prd-chat-rag-001",
+                sku="CHAT-RAG-SKU-001",
+                name="Cosmos Gaming Laptop",
+                description=(
+                    "High performance gaming laptop "
+                    "for demanding games."
+                ),
+            ),
+            build_product_row(
+                product_id="prd-chat-rag-002",
+                sku="CHAT-RAG-SKU-002",
+                name="Cosmos Inactive Laptop",
+                is_active="FALSE",
+            ),
+        ]
+    )
+
+    import_response = client.post(
+        "/products/import/excel",
+        files={
+            "file": (
+                "chat-rag-products.xlsx",
+                workbook_content,
+                EXCEL_CONTENT_TYPE,
+            )
+        },
+    )
+
+    assert import_response.status_code == 200
+    assert import_response.json()["data"]["created"] == 2
+
+    captured_prompts: list[str] = []
+
+    def fake_generate_chat_completion(
+        prompt: str,
+    ) -> str:
+        captured_prompts.append(prompt)
+
+        return "Cosmos Gaming Laptop önerilebilir."
+
+    monkeypatch.setattr(
+        chat_route,
+        "generate_chat_completion",
+        fake_generate_chat_completion,
+    )
+
+    response = client.post(
+        "/chat",
+        json={
+            "message": "Cosmos laptop hakkında bilgi verir misin?",
+            "session_id": (
+                f"database-rag-session-{uuid4()}"
+            ),
+        },
+    )
+
+    assert response.status_code == 200
+
+    response_body = response.json()
+
+    assert response_body["success"] is True
+    assert response_body["message"] == (
+        "Chat response generated with RAG"
+    )
+    assert response_body["data"]["answer"] == (
+        "Cosmos Gaming Laptop önerilebilir."
+    )
+
+    assert len(captured_prompts) == 1
+
+    prompt = captured_prompts[0]
+
+    assert "Cosmos Gaming Laptop" in prompt
+    assert "prd-chat-rag-001" in prompt
+
+    assert "Cosmos Inactive Laptop" not in prompt
+    assert "prd-chat-rag-002" not in prompt
