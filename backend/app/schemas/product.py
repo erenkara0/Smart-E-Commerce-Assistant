@@ -79,7 +79,7 @@ class ProductListResponse(BaseModel):
 
 class ProductSearchResult(BaseModel):
     document: str
-    score: int
+    score: float
 
 
 class ProductSearchResponseData(BaseModel):

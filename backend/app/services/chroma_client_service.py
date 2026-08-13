@@ -1,11 +1,9 @@
-import logging
 from functools import lru_cache
+from pathlib import Path
 
 import chromadb
 
-from app.core.config import settings
-
-logger = logging.getLogger(__name__)
+from app.core.config import ROOT_DIR, settings
 
 
 class ChromaClientError(RuntimeError):
@@ -14,11 +12,20 @@ class ChromaClientError(RuntimeError):
         self.code = code
 
 
+def resolve_chroma_db_path() -> Path:
+    database_path = Path(settings.chroma_db_path)
+
+    if database_path.is_absolute():
+        return database_path
+
+    return (ROOT_DIR / database_path).resolve()
+
+
 @lru_cache
 def get_chroma_client():
     try:
         return chromadb.PersistentClient(
-            path=settings.chroma_db_path,
+            path=str(resolve_chroma_db_path()),
         )
     except Exception as exc:
         raise ChromaClientError(

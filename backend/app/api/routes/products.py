@@ -51,10 +51,6 @@ def list_products(
     response_model=ProductSearchResponse,
 )
 def search_products(
-    session: Annotated[
-        Session,
-        Depends(get_database_session),
-    ],
     query: str = Query(
         ...,
         min_length=1,
@@ -67,7 +63,6 @@ def search_products(
     ),
 ) -> ProductSearchResponse:
     results = search_database_products(
-        session=session,
         query=query,
         limit=limit,
     )

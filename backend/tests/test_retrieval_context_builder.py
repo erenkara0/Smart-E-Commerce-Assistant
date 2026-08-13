@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session
 from app.db.base import Base
 from app.db.session import create_database_engine
 from app.models import ProductModel
+from app.services.product_vector_index_service import (
+    refresh_product_vector_index,
+)
 from app.services.retrieval_context_builder import (
     build_retrieval_context,
-)
-from app.services.vector_store_service import (
-    vector_store_service,
 )
 
 
@@ -55,7 +55,6 @@ def db_session(
 
     engine = create_database_engine(database_url)
     Base.metadata.create_all(engine)
-    vector_store_service.clear()
 
     with Session(
         bind=engine,
@@ -63,7 +62,6 @@ def db_session(
     ) as session:
         yield session
 
-    vector_store_service.clear()
     Base.metadata.drop_all(engine)
     engine.dispose()
 
@@ -88,8 +86,9 @@ def test_retrieval_context_uses_active_database_products(
     )
     db_session.commit()
 
+    refresh_product_vector_index(db_session)
+
     context = build_retrieval_context(
-        session=db_session,
         query="Orion",
     )
 
@@ -105,9 +104,7 @@ def test_retrieval_context_returns_empty_for_empty_database(
     db_session: Session,
 ) -> None:
     context = build_retrieval_context(
-        session=db_session,
         query="gaming laptop",
     )
 
     assert context == ""
-    assert vector_store_service.get_documents() == []

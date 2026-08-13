@@ -72,7 +72,6 @@ def create_chat_response(
     )
 
     context = build_retrieval_context(
-        session=session,
         query=retrieval_query,
     )
 
