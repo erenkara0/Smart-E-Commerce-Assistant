@@ -1,58 +1,87 @@
-class InMemoryVectorStoreService:
-    def __init__(self) -> None:
-        self.documents: list[str] = []
+from app.core.config import settings
+from app.services.chroma_client_service import get_product_collection
+from app.services.embedding_service import generate_embeddings
 
+
+class ChromaVectorStoreService:
     def build_index(
         self,
+        ids: list[str],
         documents: list[str],
-    ) -> list[str]:
-        self.documents = list(documents)
+    ) -> int:
+        collection = get_product_collection()
 
-        return list(self.documents)
+        existing = collection.get(include=[])
+        existing_ids = existing["ids"]
 
-    def get_documents(self) -> list[str]:
-        return list(self.documents)
+        if existing_ids:
+            collection.delete(ids=existing_ids)
+
+        if not ids:
+            return 0
+
+        embeddings = generate_embeddings(documents)
+
+        collection.add(
+            ids=ids,
+            embeddings=embeddings,
+            documents=documents,
+        )
+
+        return len(ids)
 
     def search(
         self,
         query: str,
         limit: int = 5,
-    ) -> list[dict[str, str | int]]:
-        normalized_query = query.strip().casefold()
+    ) -> list[dict[str, str | float]]:
+        normalized_query = query.strip()
 
         if not normalized_query:
             return []
 
-        query_terms = normalized_query.split()
-        scored_results: list[
-            dict[str, str | int]
-        ] = []
+        collection = get_product_collection()
+        indexed_count = collection.count()
 
-        for document in self.get_documents():
-            normalized_document = document.casefold()
+        if indexed_count == 0:
+            return []
 
-            score = sum(
-                normalized_document.count(term)
-                for term in query_terms
-            )
+        query_embeddings = generate_embeddings([normalized_query])
 
-            if score > 0:
-                scored_results.append(
-                    {
-                        "document": document,
-                        "score": score,
-                    }
-                )
+        if not query_embeddings:
+            return []
 
-        scored_results.sort(
-            key=lambda result: int(result["score"]),
-            reverse=True,
+        results = collection.query(
+            query_embeddings=query_embeddings,
+            n_results=min(limit, indexed_count),
         )
 
-        return scored_results[:limit]
+        documents = (results.get("documents") or [[]])[0]
+        distances = (results.get("distances") or [[]])[0]
+
+        scored_results: list[dict[str, str | float]] = []
+
+        for document, distance in zip(documents, distances):
+            similarity = max(0.0, 1.0 - distance)
+
+            if similarity < settings.retrieval_score_threshold:
+                continue
+
+            scored_results.append(
+                {
+                    "document": document,
+                    "score": round(similarity, 4),
+                }
+            )
+
+        return scored_results
 
     def clear(self) -> None:
-        self.documents = []
+        collection = get_product_collection()
+        existing_ids = collection.get(include=[])["ids"]
+
+        if existing_ids:
+            collection.delete(ids=existing_ids)
 
 
-vector_store_service = InMemoryVectorStoreService()
+vector_store_service = ChromaVectorStoreService()

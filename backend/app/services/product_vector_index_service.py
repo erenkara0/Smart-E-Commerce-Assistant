@@ -13,20 +13,21 @@ from app.services.vector_store_service import (
 
 def refresh_product_vector_index(
     session: Session,
-) -> list[str]:
+) -> int:
     products = get_active_products(session)
     documents = build_product_documents(products)
+    product_ids = [product.id for product in products]
 
-    return vector_store_service.build_index(documents)
+    return vector_store_service.build_index(
+        ids=product_ids,
+        documents=documents,
+    )
 
 
 def search_database_products(
-    session: Session,
     query: str,
     limit: int = 5,
-) -> list[dict[str, str | int]]:
-    refresh_product_vector_index(session)
-
+) -> list[dict[str, str | float]]:
     return vector_store_service.search(
         query=query,
         limit=limit,

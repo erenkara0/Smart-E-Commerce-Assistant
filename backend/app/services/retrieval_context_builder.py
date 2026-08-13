@@ -1,5 +1,3 @@
-from sqlalchemy.orm import Session
-
 from app.core.config import settings
 from app.services.product_vector_index_service import (
     search_database_products,
@@ -7,14 +5,12 @@ from app.services.product_vector_index_service import (
 
 
 def build_retrieval_context(
-    session: Session,
     query: str,
     limit: int | None = None,
 ) -> str:
     search_limit = limit or settings.retrieval_top_k
 
     results = search_database_products(
-        session=session,
         query=query,
         limit=search_limit,
     )
@@ -29,11 +25,11 @@ def build_retrieval_context(
         start=1,
     ):
         document = str(result["document"])
-        score = int(result["score"])
+        score = float(result["score"])
 
         context_parts.append(
             f"Kaynak {index}:\n"
-            f"Skor: {score}\n"
+            f"Benzerlik skoru: {score:.2f}\n"
             f"{document}"
         )
 

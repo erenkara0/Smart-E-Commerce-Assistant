@@ -37,7 +37,7 @@ def test_chat_reuses_database_memory_across_requests(
     monkeypatch.setattr(
         chat_route,
         "build_retrieval_context",
-        lambda session, query: "Test ürün bağlamı",
+        lambda query: "Test ürün bağlamı",
     )
 
     monkeypatch.setattr(

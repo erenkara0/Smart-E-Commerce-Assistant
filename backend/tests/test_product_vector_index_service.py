@@ -8,12 +8,10 @@ from sqlalchemy.orm import Session
 from app.db.base import Base
 from app.db.session import create_database_engine
 from app.models import ProductModel
+from app.services.chroma_client_service import get_product_collection
 from app.services.product_vector_index_service import (
     refresh_product_vector_index,
     search_database_products,
-)
-from app.services.vector_store_service import (
-    vector_store_service,
 )
 
 
@@ -60,7 +58,6 @@ def db_session(
 
     engine = create_database_engine(database_url)
     Base.metadata.create_all(engine)
-    vector_store_service.clear()
 
     with Session(
         bind=engine,
@@ -68,7 +65,6 @@ def db_session(
     ) as session:
         yield session
 
-    vector_store_service.clear()
     Base.metadata.drop_all(engine)
     engine.dispose()
 
@@ -76,19 +72,15 @@ def db_session(
 def test_empty_database_creates_empty_index(
     db_session: Session,
 ) -> None:
-    vector_store_service.build_index(
-        ["Stale product document"]
-    )
-
-    documents = refresh_product_vector_index(
+    indexed_count = refresh_product_vector_index(
         db_session
     )
 
-    assert documents == []
-    assert vector_store_service.get_documents() == []
+    assert indexed_count == 0
+    assert get_product_collection().count() == 0
 
 
-def test_refresh_indexes_only_active_products_in_order(
+def test_refresh_indexes_only_active_products(
     db_session: Session,
 ) -> None:
     db_session.add_all(
@@ -113,20 +105,18 @@ def test_refresh_indexes_only_active_products_in_order(
     )
     db_session.commit()
 
-    documents = refresh_product_vector_index(
+    indexed_count = refresh_product_vector_index(
         db_session
     )
 
-    assert len(documents) == 2
-    assert "prd-001" in documents[0]
-    assert "First Active Laptop" in documents[0]
-    assert "prd-003" in documents[1]
-    assert "Third Active Laptop" in documents[1]
+    assert indexed_count == 2
+    assert get_product_collection().count() == 2
 
-    combined_documents = "\n".join(documents)
+    indexed_ids = get_product_collection().get(
+        include=[]
+    )["ids"]
 
-    assert "Inactive Laptop" not in combined_documents
-    assert "prd-002" not in combined_documents
+    assert sorted(indexed_ids) == ["prd-001", "prd-003"]
 
 
 def test_rebuilding_index_does_not_duplicate_documents(
@@ -141,19 +131,16 @@ def test_rebuilding_index_does_not_duplicate_documents(
     )
     db_session.commit()
 
-    first_documents = refresh_product_vector_index(
+    first_count = refresh_product_vector_index(
         db_session
     )
-    second_documents = refresh_product_vector_index(
+    second_count = refresh_product_vector_index(
         db_session
     )
 
-    assert len(first_documents) == 1
-    assert len(second_documents) == 1
-    assert first_documents == second_documents
-    assert len(
-        vector_store_service.get_documents()
-    ) == 1
+    assert first_count == 1
+    assert second_count == 1
+    assert get_product_collection().count() == 1
 
 
 def test_search_returns_matching_active_product(
@@ -181,8 +168,9 @@ def test_search_returns_matching_active_product(
     )
     db_session.commit()
 
+    refresh_product_vector_index(db_session)
+
     results = search_database_products(
-        session=db_session,
         query="Falcon",
         limit=5,
     )
@@ -194,4 +182,4 @@ def test_search_returns_matching_active_product(
     assert "Falcon Inactive Laptop" not in str(
         results[0]["document"]
     )
-    assert int(results[0]["score"]) > 0
+    assert float(results[0]["score"]) > 0

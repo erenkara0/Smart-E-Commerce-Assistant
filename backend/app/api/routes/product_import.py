@@ -1,3 +1,6 @@
+from app.services.product_vector_index_service import (
+    refresh_product_vector_index,
+)
 from pathlib import Path
 from typing import Annotated
 
@@ -96,6 +99,8 @@ async def import_products_from_excel(
         ) from exc
     finally:
         await file.close()
+
+    refresh_product_vector_index(session)
 
     has_errors = bool(
         import_result.validation_errors
