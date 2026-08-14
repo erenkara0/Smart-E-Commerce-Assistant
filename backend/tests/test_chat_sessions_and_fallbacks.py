@@ -11,6 +11,10 @@ from app.services.rag_fallbacks import (
     build_no_context_answer,
     build_openai_error_fallback,
 )
+from app.services.chroma_client_service import ChromaClientError
+from app.services.rag_fallbacks import (
+    build_retrieval_error_fallback,
+)
 
 
 def configure_successful_chat_mocks(
@@ -273,3 +277,98 @@ def test_chat_returns_empty_model_fallback(
         response_body["data"]["answer"]
         == build_empty_model_answer()
     )
+@pytest.mark.parametrize(
+    "error_code",
+    [
+        "rate_limit",
+        "timeout",
+        "connection_error",
+    ],
+)
+def test_chat_returns_retrieval_openai_error_fallback(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    error_code: str,
+) -> None:
+    expected_message, expected_answer = (
+        build_retrieval_error_fallback(error_code)
+    )
+
+    def raise_retrieval_error(query: str) -> str:
+        raise OpenAIServiceError(
+            code=error_code,
+            message=f"Simulated {error_code} error.",
+        )
+
+    def fail_if_openai_is_called(prompt: str) -> str:
+        raise AssertionError(
+            "OpenAI should not be called when retrieval fails."
+        )
+
+    monkeypatch.setattr(
+        chat_route,
+        "build_retrieval_context",
+        raise_retrieval_error,
+    )
+    monkeypatch.setattr(
+        chat_route,
+        "generate_chat_completion",
+        fail_if_openai_is_called,
+    )
+
+    response = client.post(
+        "/chat",
+        json={
+            "message": "Test ürünü hakkında bilgi verir misin?",
+            "session_id": (
+                f"retrieval-{error_code}-session-{uuid4()}"
+            ),
+        },
+    )
+
+    assert response.status_code == 200
+
+    response_body = response.json()
+
+    assert response_body["success"] is True
+    assert response_body["message"] == expected_message
+    assert response_body["data"]["answer"] == expected_answer
+
+
+def test_chat_returns_retrieval_chroma_error_fallback(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected_message, expected_answer = (
+        build_retrieval_error_fallback(
+            "chroma_collection_unavailable"
+        )
+    )
+
+    def raise_chroma_error(query: str) -> str:
+        raise ChromaClientError(
+            code="chroma_collection_unavailable",
+            message="Simulated Chroma failure.",
+        )
+
+    monkeypatch.setattr(
+        chat_route,
+        "build_retrieval_context",
+        raise_chroma_error,
+    )
+
+    response = client.post(
+        "/chat",
+        json={
+            "message": "Test ürünü hakkında bilgi verir misin?",
+            "session_id": f"chroma-error-session-{uuid4()}",
+        },
+    )
+
+    assert response.status_code == 200
+
+    response_body = response.json()
+
+    assert response_body["success"] is True
+    assert response_body["message"] == expected_message
+    assert response_body["data"]["answer"] == expected_answer

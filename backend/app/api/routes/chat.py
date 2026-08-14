@@ -11,6 +11,7 @@ from app.schemas.chat import (
     ChatResponse,
     ChatResponseData,
 )
+from app.services.chroma_client_service import ChromaClientError
 from app.services.conversation_context_builder import (
     build_conversation_history,
     build_retrieval_query,
@@ -23,6 +24,7 @@ from app.services.rag_fallbacks import (
     build_empty_model_answer,
     build_no_context_answer,
     build_openai_error_fallback,
+    build_retrieval_error_fallback,
 )
 from app.services.rag_prompt_builder import build_rag_prompt
 from app.services.retrieval_context_builder import (
@@ -71,9 +73,29 @@ def create_chat_response(
         content=request.message,
     )
 
-    context = build_retrieval_context(
-        query=retrieval_query,
-    )
+    try:
+        context = build_retrieval_context(
+            query=retrieval_query,
+        )
+    except (OpenAIServiceError, ChromaClientError) as exc:
+        response_message, answer = (
+            build_retrieval_error_fallback(exc.code)
+        )
+
+        session_memory_service.save_message(
+            session_id=session_id,
+            role="assistant",
+            content=answer,
+        )
+
+        return ChatResponse(
+            success=True,
+            message=response_message,
+            data=ChatResponseData(
+                session_id=session_id,
+                answer=answer,
+            ),
+        )
 
     if not context:
         answer = build_no_context_answer()

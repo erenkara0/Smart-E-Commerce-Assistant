@@ -1,6 +1,4 @@
-from app.services.product_vector_index_service import (
-    refresh_product_vector_index,
-)
+import logging
 from pathlib import Path
 from typing import Annotated
 
@@ -18,6 +16,8 @@ from app.db.session import get_database_session
 from app.schemas.product_import import (
     ProductExcelImportResponse,
 )
+from app.services.chroma_client_service import ChromaClientError
+from app.services.openai_client import OpenAIServiceError
 from app.services.product_excel_import_service import (
     import_product_excel,
 )
@@ -27,7 +27,12 @@ from app.services.product_excel_parser import (
 from app.services.product_import_service import (
     ProductImportServiceError,
 )
+from app.services.product_vector_index_service import (
+    refresh_product_vector_index,
+)
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/products",
@@ -100,7 +105,13 @@ async def import_products_from_excel(
     finally:
         await file.close()
 
-    refresh_product_vector_index(session)
+    try:
+        refresh_product_vector_index(session)
+    except (OpenAIServiceError, ChromaClientError) as exc:
+        logger.warning(
+            "Product vector reindex failed after import: %s",
+            exc,
+        )
 
     has_errors = bool(
         import_result.validation_errors
