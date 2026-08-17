@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     openai_embedding_model: str = "text-embedding-3-small"
     chroma_db_path: str = "./backend/storage/chroma"
     chroma_collection_name: str = "store_knowledge_base"
-    retrieval_score_threshold: float = 0.70
+    retrieval_score_threshold: float = 0.15
 
     sqlite_db_path: str = "./backend/storage/app.db"
     session_memory_limit: int = 5
