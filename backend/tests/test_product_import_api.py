@@ -23,6 +23,9 @@ from uuid import uuid4
 
 from app.api.routes import chat as chat_route
 
+from app.api.routes import product_import as product_import_route
+from app.api.routes import products as products_route
+from app.services.openai_client import OpenAIServiceError
 
 EXCEL_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument."
@@ -619,3 +622,119 @@ def test_imported_product_is_used_by_chat_rag_without_search_request(
 
     assert "Cosmos Inactive Laptop" not in prompt
     assert "prd-chat-rag-002" not in prompt
+
+def test_reindex_failure_does_not_fail_import(
+    client: TestClient,
+    import_api_database: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def raise_reindex_error(session: Session) -> int:
+        raise OpenAIServiceError(
+            code="rate_limit",
+            message="Simulated embedding failure during reindex.",
+        )
+
+    monkeypatch.setattr(
+        product_import_route,
+        "refresh_product_vector_index",
+        raise_reindex_error,
+    )
+
+    workbook_content = create_product_workbook(
+        [build_product_row()]
+    )
+
+    response = client.post(
+        "/products/import/excel",
+        files={
+            "file": (
+                "products.xlsx",
+                workbook_content,
+                EXCEL_CONTENT_TYPE,
+            )
+        },
+    )
+
+    assert response.status_code == 200
+
+    response_body = response.json()
+
+    assert response_body["success"] is True
+    assert response_body["data"]["created"] == 1
+    assert get_product_count(import_api_database) == 1
+
+
+def test_search_returns_service_unavailable_on_embedding_failure(
+    client: TestClient,
+    import_api_database: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def raise_search_error(
+        query: str,
+        limit: int = 5,
+    ) -> list[dict[str, str | float]]:
+        raise OpenAIServiceError(
+            code="rate_limit",
+            message="Simulated embedding failure during search.",
+        )
+
+    monkeypatch.setattr(
+        products_route,
+        "search_database_products",
+        raise_search_error,
+    )
+
+    response = client.get(
+        "/products/search",
+        params={
+            "query": "laptop",
+            "limit": 5,
+        },
+    )
+
+    assert response.status_code == 503
+
+
+def test_search_returns_empty_results_for_unmatched_query(
+    client: TestClient,
+    import_api_database: Engine,
+) -> None:
+    workbook_content = create_product_workbook(
+        [
+            build_product_row(
+                product_id="prd-search-004",
+                sku="SEARCH-SKU-004",
+                name="Zephyr Ultrabook",
+            )
+        ]
+    )
+
+    import_response = client.post(
+        "/products/import/excel",
+        files={
+            "file": (
+                "unmatched-search-products.xlsx",
+                workbook_content,
+                EXCEL_CONTENT_TYPE,
+            )
+        },
+    )
+
+    assert import_response.status_code == 200
+    assert import_response.json()["data"]["created"] == 1
+
+    search_response = client.get(
+        "/products/search",
+        params={
+            "query": "kahve makinesi",
+            "limit": 5,
+        },
+    )
+
+    assert search_response.status_code == 200
+
+    response_body = search_response.json()
+
+    assert response_body["success"] is True
+    assert response_body["data"]["results"] == []
+    assert response_body["data"]["total"] == 0

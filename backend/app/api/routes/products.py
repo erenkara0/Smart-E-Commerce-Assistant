@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_database_session
@@ -10,6 +10,8 @@ from app.schemas.product import (
     ProductSearchResponse,
     ProductSearchResponseData,
 )
+from app.services.chroma_client_service import ChromaClientError
+from app.services.openai_client import OpenAIServiceError
 from app.services.product_query_service import (
     get_active_products,
 )
@@ -62,10 +64,16 @@ def search_products(
         le=10,
     ),
 ) -> ProductSearchResponse:
-    results = search_database_products(
-        query=query,
-        limit=limit,
-    )
+    try:
+        results = search_database_products(
+            query=query,
+            limit=limit,
+        )
+    except (OpenAIServiceError, ChromaClientError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Product search is temporarily unavailable.",
+        ) from exc
 
     return ProductSearchResponse(
         success=True,
